@@ -390,8 +390,8 @@
             <span id="img-preview-empty" class="text-[11px] text-center px-3">Supports JPG/PNG Floor Plans, CAD (.DXF), Vector (.SVG), 2D (.HTML), or (.JSON)</span>
             <img id="img-preview-thumb" class="hidden w-full h-full object-contain" alt="Uploaded Floor Plan" />
             <div id="vec-preview-badge" class="hidden text-center px-3 space-y-1">
-              <div class="text-sky-300 font-semibold" id="vec-file-name">CAD Loaded</div>
-              <div class="text-[10px] text-slate-400">Converted to editable 2D & 3D</div>
+              <div class="text-sky-300 font-semibold truncate max-w-[220px]" id="vec-file-name">CAD Loaded</div>
+              <div class="text-[10px] text-emerald-400" id="vec-file-status">Ready</div>
             </div>
           </div>
           <div class="flex gap-1.5">
@@ -403,12 +403,14 @@
           </div>
         </div>
 
-        <!-- Paste 2D HTML / SVG Snippet Directly -->
-        <div class="rounded-xl bg-slate-900/70 border border-slate-800 p-3 space-y-2">
-          <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 block">Paste 2D HTML / SVG Code</span>
-          <textarea id="paste-html-input" rows="3" placeholder="Paste <svg>...</svg> or 2D HTML floor plan markup..." class="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-mono-tech text-slate-200 outline-none focus:border-sky-500"></textarea>
-          <button id="btn-parse-pasted" class="w-full py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 font-medium">Convert HTML / SVG to 3D</button>
-        </div>
+        <!-- Optional Paste 2D HTML / SVG Code (collapsed by default) -->
+        <details class="rounded-xl bg-slate-900/70 border border-slate-800 p-3 text-xs">
+          <summary class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 cursor-pointer select-none">Or Paste Raw HTML / SVG Code</summary>
+          <div class="space-y-2 mt-2.5">
+            <textarea id="paste-html-input" rows="3" placeholder="Optional: paste <svg>...</svg> or 2D HTML markup if not uploading a file..." class="w-full p-2 rounded-lg bg-slate-950 border border-slate-700 text-[11px] font-mono-tech text-slate-200 outline-none focus:border-sky-500"></textarea>
+            <button id="btn-parse-pasted" class="w-full py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 text-sky-300 border border-sky-500/30 font-medium">Convert Pasted Code to 3D</button>
+          </div>
+        </details>
 
         <div class="rounded-xl bg-slate-900/70 border border-slate-800 p-3 space-y-2.5">
           <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 block">Image Wall Extraction</span>
@@ -1757,23 +1759,100 @@
       doc.querySelectorAll('svg').forEach(svg => {
         segs = segs.concat(parseSVGText(svg.outerHTML));
       });
-      // Also parse CSS-positioned <div> walls or rooms
       doc.querySelectorAll('[style]').forEach(el => {
         const st = el.style;
         const left = parseFloat(st.left), top = parseFloat(st.top);
         const w = parseFloat(st.width), h = parseFloat(st.height);
         if (!isNaN(left) && !isNaN(top) && !isNaN(w) && !isNaN(h) && w > 0 && h > 0) {
-          if (w < h * 0.25) {
-            segs.push({ x1: left + w / 2, y1: top, x2: left + w / 2, y2: top + h });
-          } else if (h < w * 0.25) {
-            segs.push({ x1: left, y1: top + h / 2, x2: left + w, y2: top + h / 2 });
-          } else {
-            segs.push({ x1: left, y1: top, x2: left + w, y2: top }, { x1: left + w, y1: top, x2: left + w, y2: top + h },
-                      { x1: left + w, y1: top + h, x2: left, y2: top + h }, { x1: left, y1: top + h, x2: left, y2: top });
-          }
+          if (w < h * 0.25) segs.push({ x1: left + w / 2, y1: top, x2: left + w / 2, y2: top + h });
+          else if (h < w * 0.25) segs.push({ x1: left, y1: top + h / 2, x2: left + w, y2: top + h / 2 });
+          else segs.push({ x1: left, y1: top, x2: left + w, y2: top }, { x1: left + w, y1: top, x2: left + w, y2: top + h },
+                         { x1: left + w, y1: top + h, x2: left, y2: top + h }, { x1: left, y1: top + h, x2: left, y2: top });
         }
       });
+      // Also extract Canvas 2D script calls (fillRect, strokeRect, moveTo/lineTo)
+      const scriptText = Array.from(doc.querySelectorAll('script')).map(sc => sc.textContent).join('\n');
+      if (scriptText) {
+        let rx = /(?:fillRect|strokeRect)\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)/g, m;
+        while ((m = rx.exec(scriptText)) !== null) {
+          const x = +m[1], y = +m[2], w = +m[3], h = +m[4];
+          if (w > 2 && h > 2 && w < 3000 && h < 3000) {
+            if (w < h * 0.25) segs.push({ x1: x + w / 2, y1: y, x2: x + w / 2, y2: y + h });
+            else if (h < w * 0.25) segs.push({ x1: x, y1: y + h / 2, x2: x + w, y2: y + h / 2 });
+            else segs.push({ x1: x, y1: y, x2: x + w, y2: y }, { x1: x + w, y1: y, x2: x + w, y2: y + h },
+                           { x1: x + w, y1: y + h, x2: x, y2: y + h }, { x1: x, y1: y + h, x2: x, y2: y });
+          }
+        }
+        let lx = /moveTo\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)[\s\S]{0,80}?lineTo\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)/g;
+        while ((m = lx.exec(scriptText)) !== null) {
+          segs.push({ x1: +m[1], y1: +m[2], x2: +m[3], y2: +m[4] });
+        }
+      }
       return segs;
+    }
+
+    function renderHTMLAndExtract3D(htmlText, sourceName) {
+      const staticSegs = parse2DHTML(htmlText);
+      if (staticSegs.length >= 2) {
+        document.getElementById('vec-file-status').textContent = `Converted ${staticSegs.length} segments to 3D`;
+        normalizeAndLoadSegments(staticSegs, state.imgScaleMeters, sourceName);
+        return;
+      }
+      // Fallback: render HTML in hidden iframe to capture dynamic SVG, Canvas, or CSS grid/flex rooms
+      const iframe = document.createElement('iframe');
+      iframe.style.cssText = 'position:fixed;left:-9999px;top:0;width:1200px;height:900px;opacity:0;pointer-events:none;';
+      iframe.sandbox = 'allow-scripts allow-same-origin';
+      document.body.appendChild(iframe);
+      iframe.onload = () => {
+        setTimeout(() => {
+          try {
+            const idoc = iframe.contentDocument;
+            let segs = [];
+            if (idoc) {
+              idoc.querySelectorAll('svg').forEach(svg => { segs = segs.concat(parseSVGText(svg.outerHTML)); });
+              if (segs.length < 2) {
+                const cvs = idoc.querySelector('canvas');
+                if (cvs && cvs.width > 10 && cvs.height > 10) {
+                  const img = new Image();
+                  img.onload = () => {
+                    state.uploadedImg = img; state.imgRotation = 0; state.imgOpacity = 0.45;
+                    document.getElementById('vec-file-status').textContent = 'Extracted 3D from HTML Canvas';
+                    extractWallsFromImage();
+                  };
+                  img.src = cvs.toDataURL('image/png');
+                  document.body.removeChild(iframe);
+                  return;
+                }
+                // Inspect rendered CSS boxes with borders or backgrounds
+                idoc.querySelectorAll('div, section, rect').forEach(el => {
+                  const r = el.getBoundingClientRect();
+                  const cs = iframe.contentWindow.getComputedStyle(el);
+                  const hasBorder = parseFloat(cs.borderTopWidth) > 0 || parseFloat(cs.borderLeftWidth) > 0;
+                  if (hasBorder && r.width > 15 && r.height > 15 && r.width < 1150 && r.height < 850) {
+                    segs.push({ x1: r.left, y1: r.top, x2: r.right, y2: r.top },
+                              { x1: r.right, y1: r.top, x2: r.right, y2: r.bottom },
+                              { x1: r.right, y1: r.bottom, x2: r.left, y2: r.bottom },
+                              { x1: r.left, y1: r.bottom, x2: r.left, y2: r.top });
+                  }
+                });
+              }
+            }
+            document.body.removeChild(iframe);
+            if (segs.length >= 2) {
+              document.getElementById('vec-file-status').textContent = `Converted ${segs.length} elements to 3D`;
+              normalizeAndLoadSegments(segs, state.imgScaleMeters, sourceName);
+            } else {
+              document.getElementById('vec-file-status').textContent = 'No 2D geometry found in HTML';
+              showToast('Could not find 2D walls in that HTML file');
+            }
+          } catch {
+            if (iframe.parentNode) document.body.removeChild(iframe);
+            document.getElementById('vec-file-status').textContent = 'No 2D geometry found';
+            showToast('Could not extract 2D geometry from HTML');
+          }
+        }, 350);
+      };
+      iframe.srcdoc = htmlText;
     }
 
     function extractWallsFromImage() {
@@ -2195,11 +2274,16 @@
               fit2DView(); syncAll(); showToast('Loaded JSON Blueprint');
             } catch { showToast('Invalid JSON blueprint'); }
           } else if (ext === 'dxf') {
-            normalizeAndLoadSegments(parseDXF(txt), state.imgScaleMeters, 'CAD (.DXF)');
+            const dxfSegs = parseDXF(txt);
+            document.getElementById('vec-file-status').textContent = `Converted ${dxfSegs.length} CAD lines`;
+            normalizeAndLoadSegments(dxfSegs, state.imgScaleMeters, 'CAD (.DXF)');
           } else if (ext === 'svg') {
-            normalizeAndLoadSegments(parseSVGText(txt), state.imgScaleMeters, 'SVG');
+            const svgSegs = parseSVGText(txt);
+            document.getElementById('vec-file-status').textContent = `Converted ${svgSegs.length} SVG paths`;
+            normalizeAndLoadSegments(svgSegs, state.imgScaleMeters, 'SVG');
           } else {
-            normalizeAndLoadSegments(parse2DHTML(txt), state.imgScaleMeters, '2D HTML');
+            document.getElementById('vec-file-status').textContent = 'Analyzing 2D HTML...';
+            renderHTMLAndExtract3D(txt, file.name);
           }
         };
         reader.readAsText(file);
@@ -2225,8 +2309,7 @@
     document.getElementById('btn-parse-pasted').addEventListener('click', () => {
       const code = document.getElementById('paste-html-input').value.trim();
       if (!code) return showToast('Paste 2D HTML or SVG code first');
-      const segs = code.includes('<svg') ? parse2DHTML(code) : parse2DHTML(code);
-      normalizeAndLoadSegments(segs, state.imgScaleMeters, 'Pasted HTML/SVG');
+      renderHTMLAndExtract3D(code, 'Pasted HTML/SVG');
     });
 
     document.getElementById('btn-rotate-img').addEventListener('click', () => {
