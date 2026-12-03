@@ -125,6 +125,10 @@
             <span class="font-medium text-slate-100">2-Story Residence (HOU-285)</span>
             <span class="text-[10px] text-slate-400">Ground + First Floor · 2889 sq.ft</span>
           </button>
+          <button data-preset="commercial" class="w-full text-left px-3 py-2 rounded-lg text-xs hover:bg-sky-500/15 flex flex-col gap-0.5">
+            <span class="font-medium text-slate-100">Futuristic Commercial Hub</span>
+            <span class="text-[10px] text-slate-400">4-Bay Retail + Panoramic Office</span>
+          </button>
           <button data-preset="villa" class="w-full text-left px-3 py-2 rounded-lg text-xs hover:bg-sky-500/15 flex flex-col gap-0.5">
             <span class="font-medium text-slate-100">Minimalist Glass Pavilion</span>
             <span class="text-[10px] text-slate-400">Single-story futuristic studio</span>
@@ -413,7 +417,15 @@
         </details>
 
         <div class="rounded-xl bg-slate-900/70 border border-slate-800 p-3 space-y-2.5">
-          <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 block">Image Wall Extraction</span>
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Image → 2D & 3D Mode</span>
+            <span id="detected-mode-badge" class="text-[10px] font-mono-tech text-emerald-400">Auto</span>
+          </div>
+          <div class="grid grid-cols-3 gap-1 p-0.5 rounded-lg bg-slate-950 border border-slate-800 text-[11px]">
+            <button data-imgmode="auto" class="imgmode-btn py-1 rounded-md bg-sky-500/20 text-sky-300 border border-sky-500/30 font-medium">Auto</button>
+            <button data-imgmode="plan" class="imgmode-btn py-1 rounded-md text-slate-400 hover:text-slate-200 font-medium">2D Plan</button>
+            <button data-imgmode="building" class="imgmode-btn py-1 rounded-md text-slate-400 hover:text-slate-200 font-medium">Building</button>
+          </div>
           <div class="space-y-1">
             <div class="flex justify-between text-[11px]">
               <span class="text-slate-400">Wall Darkness Threshold</span>
@@ -522,6 +534,8 @@
       cutawayPct: 100,
       sunAzimuth: 45,
       showRoof: false,
+      roofCantilever: false,
+      imageMode: 'auto', // 'auto' | 'plan' | 'building'
       showLabels: true,
       autoOrbit: false,
       selected: null, // { kind: 'wall'|'opening'|'furn'|'stair'|'label', id: string }
@@ -696,6 +710,9 @@
           { id: uid(), floor: 1, x: ox+3.4, y: oy+6.0, text: 'BALCONY / ATRIUM' }
         );
         state.activeFloor = 'all';
+      } else if (name === 'commercial') {
+        buildCommercialBuilding(4, 2, 16.0, 9.0);
+        return;
       } else if (name === 'villa') {
         const w1 = addWall(0, -6, -4, 6, -4, 0.22, 3.2, 'obsidian');
         const w2 = addWall(0, 6, -4, 6, 4, 0.22, 3.2, 'glass');
@@ -1607,13 +1624,27 @@
           buildingGroup.add(buildDetailedFurniture(f, baseY, isSel));
         });
 
-        if (state.showRoof && (state.activeFloor !== 'all' || fl === 1)) {
+        if (state.showRoof && (state.activeFloor !== 'all' || fl === 1 || !state.walls.some(w => w.floor === 1))) {
+          const over = state.roofCantilever ? 2.4 : 0.6;
+          const rw = (maxX - minX) + over, rd = (maxY - minY) + over;
+          const cx = (minX + maxX) / 2, cz = (minY + maxY) / 2;
           const roof = new THREE.Mesh(
-            new THREE.BoxGeometry(maxX - minX + 0.6, 0.2, maxY - minY + 0.6),
-            new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7, transparent: true, opacity: 0.88 })
+            new THREE.BoxGeometry(rw, 0.26, rd),
+            new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.35 })
           );
-          roof.position.set((minX + maxX) / 2, baseY + FLOOR_HEIGHT + 0.1, (minY + maxY) / 2);
+          roof.position.set(cx, baseY + FLOOR_HEIGHT + 0.13, cz);
+          roof.castShadow = true;
           buildingGroup.add(roof);
+          if (state.roofCantilever && state.renderMode === 'clean') {
+            for (let i = -2; i <= 2; i++) {
+              const bulb = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.09, 0.09, 0.03, 12),
+                new THREE.MeshBasicMaterial({ color: 0xfef3c7 })
+              );
+              bulb.position.set(cx + (rw * 0.16) * i, baseY + FLOOR_HEIGHT - 0.01, cz + rd * 0.44);
+              buildingGroup.add(bulb);
+            }
+          }
         }
       });
     }
@@ -1855,8 +1886,152 @@
       iframe.srcdoc = htmlText;
     }
 
+    function buildCommercialBuilding(bays = 4, stories = 2, bw = 16.0, bd = 9.0) {
+      snapshot();
+      state.walls = []; state.openings = []; state.furniture = [];
+      state.stairs = []; state.labels = []; state.selected = null;
+      const hx = bw / 2, hy = bd / 2;
+      const addW = (fl, x1, y1, x2, y2, thick = 0.24, height = 3.2, material = 'obsidian') => {
+        const w = { id: uid(), floor: fl, x1, y1, x2, y2, thick, height, material };
+        state.walls.push(w); return w;
+      };
+      const addO = (w, type, t, width, height = 2.4, sill = 0) => {
+        state.openings.push({ id: uid(), wallId: w.id, type, t, width, height, sill, flip: 1 });
+      };
+
+      // Ground Floor Outer Shell
+      addW(0, -hx, -hy, hx, -hy, 0.26, 3.2, 'obsidian');
+      const gRight = addW(0, hx, -hy, hx, hy, 0.24, 3.2, 'glass');
+      const gFront = addW(0, -hx, hy, hx, hy, 0.24, 3.2, 'plaster');
+      const gLeft = addW(0, -hx, hy, -hx, -hy, 0.26, 3.2, 'obsidian');
+      addO(gRight, 'window', 0.5, bd * 0.72, 2.5, 0.15);
+
+      const bayW = bw / bays;
+      const names = ['BOUTIQUE', 'LIFESTYLE', 'COFFEE HUB', 'MINI MART', 'STUDIO', 'GALLERY'];
+      for (let i = 0; i < bays; i++) {
+        const bx = -hx + i * bayW + bayW / 2;
+        const t = (i + 0.5) / bays;
+        addO(gFront, 'window', t, bayW * 0.78, 2.55, 0.1);
+        if (i > 0) {
+          const px = -hx + i * bayW;
+          const div = addW(0, px, -hy, px, hy, 0.16, 3.2, 'plaster');
+          addO(div, 'door', 0.25, 0.95, 2.2, 0);
+        }
+        state.furniture.push(
+          { id: uid(), floor: 0, type: i % 2 === 0 ? 'kitchen' : 'dining', x: bx, y: 0, w: Math.min(2.2, bayW * 0.55), d: 1.0, h: 0.9, rot: 0 },
+          { id: uid(), floor: 0, type: 'plant', x: bx - bayW * 0.34, y: hy + 0.55, w: 0.55, d: 0.55, h: 1.1, rot: 0 }
+        );
+        state.labels.push({ id: uid(), floor: 0, x: bx, y: -hy + 1.4, text: names[i % names.length] });
+      }
+      state.stairs.push({ id: uid(), floor: 0, x: hx - 1.5, y: -hy + 1.6, w: 1.8, d: 2.6, rot: 0 });
+
+      if (stories >= 2) {
+        addW(1, -hx, -hy, hx, -hy, 0.26, 3.2, 'obsidian');
+        const fRight = addW(1, hx, -hy, hx, hy, 0.24, 3.2, 'glass');
+        const fFront = addW(1, -hx, hy, hx, hy, 0.22, 3.2, 'glass');
+        const fLeft = addW(1, -hx, hy, -hx, -hy, 0.28, 3.2, 'obsidian');
+        addO(fRight, 'window', 0.5, bd * 0.78, 2.6, 0.25);
+        addO(fFront, 'window', 0.5, bw * 0.88, 2.65, 0.25);
+        const fMid = addW(1, 0, -hy, 0, 0.8, 0.16, 3.2, 'plaster');
+        addO(fMid, 'door', 0.75, 1.0, 2.2, 0);
+        state.furniture.push(
+          { id: uid(), floor: 1, type: 'dining', x: -hx * 0.48, y: 0.4, w: 2.4, d: 1.2, h: 0.78, rot: 0 },
+          { id: uid(), floor: 1, type: 'sofa', x: hx * 0.45, y: 0.6, w: 2.5, d: 1.0, h: 0.85, rot: 0 },
+          { id: uid(), floor: 1, type: 'plant', x: -hx + 0.9, y: hy - 0.9, w: 0.65, d: 0.65, h: 1.35, rot: 0 },
+          { id: uid(), floor: 1, type: 'plant', x: hx - 0.9, y: hy - 0.9, w: 0.65, d: 0.65, h: 1.35, rot: 0 }
+        );
+        state.labels.push(
+          { id: uid(), floor: 1, x: -hx * 0.45, y: -1.6, text: 'EXECUTIVE STUDIO' },
+          { id: uid(), floor: 1, x: hx * 0.45, y: -1.6, text: 'COLLAB LOUNGE' }
+        );
+        state.activeFloor = 'all';
+      } else {
+        state.activeFloor = 0;
+      }
+
+      state.showRoof = true;
+      state.roofCantilever = true;
+      document.getElementById('toggle-roof').checked = true;
+      updateFloorButtons();
+      fit2DView();
+      syncAll();
+    }
+
+    function detectImageType(img) {
+      const c = document.createElement('canvas');
+      c.width = 120; c.height = 90;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, 120, 90);
+      const d = g.getImageData(0, 0, 120, 90).data;
+      let whiteCount = 0, colorfulCount = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], gr = d[i + 1], b = d[i + 2];
+        const lum = 0.299 * r + 0.587 * gr + 0.114 * b;
+        const sat = Math.max(r, gr, b) - Math.min(r, gr, b);
+        if (lum > 215 && sat < 24) whiteCount++;
+        if (sat > 35) colorfulCount++;
+      }
+      const total = d.length / 4;
+      return (whiteCount / total > 0.52 && colorfulCount / total < 0.15) ? 'plan' : 'building';
+    }
+
+    function extractBuildingFromPhoto() {
+      const img = state.uploadedImg;
+      const c = document.createElement('canvas');
+      const W = 200, H = 150;
+      c.width = W; c.height = H;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0, W, H);
+      const d = g.getImageData(0, 0, W, H).data;
+
+      // Scan ground floor band (58%..82% height) for warm/bright storefront bays
+      const yStart = Math.floor(H * 0.58), yEnd = Math.floor(H * 0.82);
+      const colBright = [];
+      for (let x = Math.floor(W * 0.14); x < Math.floor(W * 0.86); x++) {
+        let sum = 0;
+        for (let y = yStart; y < yEnd; y++) {
+          const idx = (y * W + x) * 4;
+          const lum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+          sum += lum;
+        }
+        colBright.push(sum / (yEnd - yStart));
+      }
+      const avg = colBright.reduce((a, b) => a + b, 0) / Math.max(1, colBright.length);
+      let bays = 0, inBay = false;
+      colBright.forEach(v => {
+        if (v > avg * 1.04 && !inBay) { bays++; inBay = true; }
+        else if (v < avg * 0.92) inBay = false;
+      });
+      bays = Math.max(2, Math.min(6, bays || 4));
+
+      // Scan upper floor band (32%..54% height) for upper story glazing
+      let upperGlow = 0;
+      for (let y = Math.floor(H * 0.34); y < Math.floor(H * 0.54); y++) {
+        for (let x = Math.floor(W * 0.22); x < Math.floor(W * 0.78); x++) {
+          const idx = (y * W + x) * 4;
+          upperGlow += (0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2]);
+        }
+      }
+      const upperAvg = upperGlow / (Math.floor(H * 0.20) * Math.floor(W * 0.56));
+      const stories = upperAvg > 55 ? 2 : 1;
+
+      const bw = Math.max(10, Math.min(24, state.imgScaleMeters));
+      const bd = Math.round(bw * 0.56 * 2) / 2;
+      state.imgOpacity = 0;
+      document.getElementById('slider-opacity').value = 0;
+      document.getElementById('val-opacity').textContent = '0%';
+      buildCommercialBuilding(bays, stories, bw, bd);
+      showToast(`Reconstructed ${stories}-story, ${bays}-bay 2D & 3D building from photo`);
+    }
+
     function extractWallsFromImage() {
-      if (!state.uploadedImg) return showToast('Upload a floor plan image first');
+      if (!state.uploadedImg) return showToast('Upload an image first');
+      const mode = state.imageMode === 'auto' ? detectImageType(state.uploadedImg) : state.imageMode;
+      document.getElementById('detected-mode-badge').textContent = mode === 'building' ? '3D Building Photo' : '2D Floor Plan';
+      if (mode === 'building') {
+        extractBuildingFromPhoto();
+        return;
+      }
       const img = state.uploadedImg;
       const maxDim = 260;
       const scale = Math.min(maxDim / img.width, maxDim / img.height);
@@ -2312,6 +2487,17 @@
       renderHTMLAndExtract3D(code, 'Pasted HTML/SVG');
     });
 
+    document.querySelectorAll('.imgmode-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.imageMode = btn.dataset.imgmode;
+        document.querySelectorAll('.imgmode-btn').forEach(b => {
+          b.className = b === btn
+            ? 'imgmode-btn py-1 rounded-md bg-sky-500/20 text-sky-300 border border-sky-500/30 font-medium'
+            : 'imgmode-btn py-1 rounded-md text-slate-400 hover:text-slate-200 font-medium';
+        });
+        if (state.uploadedImg) extractWallsFromImage();
+      });
+    });
     document.getElementById('btn-rotate-img').addEventListener('click', () => {
       if (!state.uploadedImg) return;
       state.imgRotation = (state.imgRotation + 90) % 360;
